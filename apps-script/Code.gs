@@ -15,7 +15,7 @@
  */
 
 const VP = Object.freeze({
-  VERSION: '1.5.0',
+  VERSION: '1.6.0',
   DB_PROP: 'VICORA_PRACTICE_DATABASE_ID',
   ADMIN_PROP: 'VICORA_PRACTICE_ADMIN_KEY',
   SESSION_MS: 365 * 24 * 60 * 60 * 1000,
@@ -30,7 +30,8 @@ const VP = Object.freeze({
     PracticeAdmins: ['admin_id','username','password_salt','password_hash','active','created_at','last_login'],
     PracticeAdminSessions: ['session_id','token_hash','admin_id','expires_at','created_at','revoked'],
     PracticePasswordResets: ['reset_id','user_id','token_hash','expires_at','used','created_at'],
-    PracticeProctorCaptures: ['capture_id','attempt_id','user_id','drive_file_id','captured_at']
+    PracticeProctorCaptures: ['capture_id','attempt_id','user_id','drive_file_id','captured_at'],
+    VisitorAudit: ['event_id','timestamp','visitor_id','session_id','event_type','page_path','page_title','referrer_domain','device','user_id']
   }
 });
 
@@ -120,6 +121,8 @@ function doPost(e) {
       case 'practice.proctor.capture': data = saveProctorCapture_(body); break;
       case 'practice.resume': data = resume_(body); break;
       case 'practice.submit': data = submit_(body); break;
+      case 'visitor.track': data = visitorTrack_(body); break;
+      case 'visitor.audit': requireAdmin_(body); data = visitorAudit_(body); break;
       case 'practice.admin.listQuestions': requireAdmin_(body); data = listQuestions_(); break;
       case 'practice.admin.importQuestions': requireAdmin_(body); data = importQuestions_(body); break;
       case 'practice.admin.deleteQuestions': requireAdmin_(body); data = deleteQuestions_(body); break;
@@ -753,6 +756,11 @@ function initializeVICORAAdminLogin(){
  const sh=ss.getSheetByName('PracticeAdmins');if(sh.getLastRow()===1)sh.appendRow(['VICORA-ADMIN-1','@sheggun2026','dd3621825a14ca6ad7db29a32c44cc9db34ed3ac1f19364f','651acf10de365d4f26342bf0862d5a4624707c6e170a0b83ae7d772561ffb913','true',new Date().toISOString(),'']);
  return {ready:true,spreadsheetUrl:ss.getUrl(),adminUsername:sh.getRange(2,2).getValue(),message:'Admin login initialized. Edit PracticeAdmins column B to change username; change password in the dashboard.'};
 }
+
+/* --------------------------- Visitor audit ------------------------------- */
+function visitorAuditSheet_(){const ss=db_();let sh=ss.getSheetByName('VisitorAudit'),headers=VP.SHEETS.VisitorAudit;if(!sh){sh=ss.insertSheet('VisitorAudit');sh.getRange(1,1,1,headers.length).setValues([headers]);sh.setFrozenRows(1);sh.getRange(1,1,1,headers.length).setFontWeight('bold');}else if(sh.getLastRow()===0){sh.getRange(1,1,1,headers.length).setValues([headers]);sh.setFrozenRows(1);}else{const existing=sh.getRange(1,1,1,Math.max(1,sh.getLastColumn())).getValues()[0].map(String);headers.forEach(h=>{if(existing.indexOf(h)<0)sh.getRange(1,sh.getLastColumn()+1).setValue(h);});}return sh;}
+function visitorTrack_(b){const visitor=required_(b.visitorId,'Visitor ID',80),session=required_(b.sessionId,'Session ID',80),path=clean_(b.pagePath,200).replace(/[?#].*$/,'')||'/',title=clean_(b.pageTitle,120),device=['mobile','tablet','desktop'].indexOf(String(b.device))>=0?String(b.device):'unknown',ref=clean_(b.referrerDomain,100).replace(/[^a-zA-Z0-9.-]/g,''),userId=clean_(b.userId,80);const cache=CacheService.getScriptCache(),key='vpa_'+hash_(visitor+'|'+session+'|'+path).slice(0,40);if(cache.get(key))return {tracked:false,duplicate:true};cache.put(key,'1',30);visitorAuditSheet_().appendRow([Utilities.getUuid(),new Date().toISOString(),visitor,session,'page_view',path,title,ref,device,userId]);return {tracked:true};}
+function visitorAudit_(b){const sh=visitorAuditSheet_(),last=sh.getLastRow();if(last<2)return {stats:{visitors:0,sessions:0,pageViews:0,returningVisitors:0},topPages:[],topSources:[],devices:[],events:[],users:[]};const rows=sh.getRange(2,1,last-1,sh.getLastColumn()).getValues(),headers=sh.getRange(1,1,1,sh.getLastColumn()).getValues()[0].map(String),ix={};headers.forEach((h,i)=>ix[h]=i);const now=new Date(),start=b.startDate?new Date(String(b.startDate)+'T00:00:00Z'):new Date(now.getTime()-30*86400000),end=b.endDate?new Date(String(b.endDate)+'T23:59:59.999Z'):now,filtered=rows.filter(r=>{const t=new Date(r[ix.timestamp]);return !isNaN(t)&&t>=start&&t<=end;});const uniq=arr=>new Set(arr.filter(Boolean)).size,countBy=field=>{const m={};filtered.forEach(r=>{const k=String(r[ix[field]]||'(direct/unknown)');m[k]=(m[k]||0)+1;});return Object.keys(m).map(k=>({name:k,count:m[k]})).sort((a,b)=>b.count-a.count).slice(0,15);};const visitorSessions={};filtered.forEach(r=>{const v=String(r[ix.visitor_id]||''),s=String(r[ix.session_id]||'');if(v&&s){visitorSessions[v]=visitorSessions[v]||new Set();visitorSessions[v].add(s);}});const userIds=[...new Set(filtered.map(r=>String(r[ix.user_id]||'')).filter(Boolean))],userMap={};read_('PracticeUsers').forEach(u=>userMap[u.user_id]=u.full_name);const users=userIds.map(id=>({userId:id,name:userMap[id]||'Signed-in user',visits:filtered.filter(r=>String(r[ix.user_id]||'')===id).length})).sort((a,b)=>b.visits-a.visits).slice(0,100);const events=filtered.slice().sort((a,b)=>new Date(b[ix.timestamp])-new Date(a[ix.timestamp])).slice(0,500).map(r=>({timestamp:String(r[ix.timestamp]),visitorId:String(r[ix.visitor_id]||''),sessionId:String(r[ix.session_id]||''),pagePath:String(r[ix.page_path]||''),pageTitle:String(r[ix.page_title]||''),referrerDomain:String(r[ix.referrer_domain]||''),device:String(r[ix.device]||''),userId:String(r[ix.user_id]||''),userName:userMap[String(r[ix.user_id]||'')]||''}));return {stats:{visitors:uniq(filtered.map(r=>String(r[ix.visitor_id]||''))),sessions:uniq(filtered.map(r=>String(r[ix.session_id]||''))),pageViews:filtered.length,returningVisitors:Object.keys(visitorSessions).filter(v=>visitorSessions[v].size>1).length},topPages:countBy('page_path'),topSources:countBy('referrer_domain'),devices:countBy('device'),users,events};}
 
 // ------------------------------- Utilities --------------------------------
 
