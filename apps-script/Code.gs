@@ -19,7 +19,7 @@ const VP = Object.freeze({
   DB_PROP: 'VICORA_PRACTICE_DATABASE_ID',
   ADMIN_PROP: 'VICORA_PRACTICE_ADMIN_KEY',
   SESSION_MS: 365 * 24 * 60 * 60 * 1000,
-  TYPES: ['WAEC', 'NECO', 'JAMB', 'GENERAL'],
+  TYPES: ['WAEC', 'NECO', 'JAMB', 'GENERAL', 'QUIZ'],
   LEVELS: ['PRIMARY', 'JUNIOR_SECONDARY', 'SENIOR_SECONDARY'],
   SHEETS: {
     PracticeUsers: ['user_id','full_name','email','password_salt','password_hash','active','created_at','last_login','school_level','class_level'],
